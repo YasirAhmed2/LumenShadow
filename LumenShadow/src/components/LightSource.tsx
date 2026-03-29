@@ -1,12 +1,16 @@
-import React from 'react';
-import { Image, StyleSheet } from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import React from "react";
+import { Image, StyleSheet } from "react-native";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
-  useSharedValue,
-  useAnimatedStyle,
-  runOnJS,
-  withSpring,
-} from 'react-native-reanimated';
+    Extrapolation,
+    SharedValue,
+    interpolate,
+    runOnJS,
+    useAnimatedStyle,
+    useSharedValue,
+    withSpring,
+    withTiming,
+} from "react-native-reanimated";
 
 const AnimatedImage = Animated.createAnimatedComponent(Image);
 
@@ -14,6 +18,11 @@ interface LightSourceProps {
   initialX: number;
   initialY: number;
   radius?: number;
+  minX?: number;
+  maxX?: number;
+  minY?: number;
+  maxY?: number;
+  cameraX?: SharedValue<number>;
   onPositionChange?: (x: number, y: number) => void;
 }
 
@@ -28,48 +37,83 @@ export const LightSource: React.FC<LightSourceProps> = ({
   initialX,
   initialY,
   radius = 36,
+  minX = 0,
+  maxX = Number.POSITIVE_INFINITY,
+  minY = 0,
+  maxY = Number.POSITIVE_INFINITY,
+  cameraX,
   onPositionChange,
 }) => {
-  const x = useSharedValue(initialX);
-  const y = useSharedValue(initialY);
+  const worldX = useSharedValue(initialX);
+  const worldY = useSharedValue(initialY);
   const contextX = useSharedValue(0);
   const contextY = useSharedValue(0);
   const isDragging = useSharedValue(false);
+  const pulse = useSharedValue(0);
+
+  const clamp = (value: number, low: number, high: number) => {
+    return Math.max(low, Math.min(high, value));
+  };
+
+  const toCameraSpaceX = (x: number) => x - (cameraX?.value ?? 0);
 
   const panGesture = Gesture.Pan()
     .onStart(() => {
       isDragging.value = true;
-      contextX.value = x.value;
-      contextY.value = y.value;
+      contextX.value = worldX.value;
+      contextY.value = worldY.value;
+      pulse.value = withTiming(1, { duration: 130 });
     })
     .onUpdate((event) => {
-      x.value = contextX.value + event.translationX;
-      y.value = contextY.value + event.translationY;
+      const nextX = clamp(contextX.value + event.translationX, minX, maxX);
+      const nextY = clamp(contextY.value + event.translationY, minY, maxY);
+
+      worldX.value = withTiming(nextX, { duration: 90 });
+      worldY.value = withTiming(nextY, { duration: 90 });
+
       if (onPositionChange) {
-        runOnJS(onPositionChange)(x.value, y.value);
+        runOnJS(onPositionChange)(nextX, nextY);
       }
     })
     .onEnd(() => {
       isDragging.value = false;
+      pulse.value = withTiming(0, { duration: 220 });
     });
 
   // Outer ambient halo — large, soft, opacity-animated
   const haloStyle = useAnimatedStyle(() => ({
     transform: [
-      { translateX: x.value - radius * 1.6 },
-      { translateY: y.value - radius * 1.6 },
+      { translateX: toCameraSpaceX(worldX.value) - radius * 1.6 },
+      { translateY: worldY.value - radius * 1.6 },
     ],
-    opacity: withSpring(isDragging.value ? 0.85 : 0.5, { damping: 14, stiffness: 180 }),
+    opacity: withSpring(isDragging.value ? 0.92 : 0.52, {
+      damping: 14,
+      stiffness: 180,
+    }),
   }));
 
   // Core orb — scales on press for tactile feedback
-  const orbStyle = useAnimatedStyle(() => ({
-    transform: [
-      { translateX: x.value - radius },
-      { translateY: y.value - radius },
-      { scale: withSpring(isDragging.value ? 1.18 : 1.0, { damping: 10, stiffness: 220 }) },
-    ],
-  }));
+  const orbStyle = useAnimatedStyle(() => {
+    const pulseScale = interpolate(
+      pulse.value,
+      [0, 1],
+      [1, 1.12],
+      Extrapolation.CLAMP,
+    );
+
+    return {
+      transform: [
+        { translateX: toCameraSpaceX(worldX.value) - radius },
+        { translateY: worldY.value - radius },
+        {
+          scale: withSpring(isDragging.value ? 1.2 : pulseScale, {
+            damping: 10,
+            stiffness: 220,
+          }),
+        },
+      ],
+    };
+  });
 
   const haloSize = radius * 3.2;
   const orbSize = radius * 2;
@@ -83,7 +127,7 @@ export const LightSource: React.FC<LightSourceProps> = ({
       <Animated.View style={styles.gestureArea}>
         {/* Outer ambient glow halo */}
         <AnimatedImage
-          source={require('../../assets/light orb.png')}
+          source={require("../../assets/light orb.png")}
           style={[
             styles.halo,
             haloStyle,
@@ -93,7 +137,7 @@ export const LightSource: React.FC<LightSourceProps> = ({
         />
         {/* Core interactive orb */}
         <AnimatedImage
-          source={require('../../assets/light orb.png')}
+          source={require("../../assets/light orb.png")}
           style={[
             styles.orb,
             orbStyle,
@@ -113,19 +157,19 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
   },
   halo: {
-    position: 'absolute',
+    position: "absolute",
     top: 0,
     left: 0,
-    shadowColor: '#FCD34D',
+    shadowColor: "#FCD34D",
     shadowOffset: { width: 0, height: 0 },
     shadowOpacity: 0.7,
     shadowRadius: 30,
   },
   orb: {
-    position: 'absolute',
+    position: "absolute",
     top: 0,
     left: 0,
-    shadowColor: '#FFFBEB',
+    shadowColor: "#FFFBEB",
     shadowOffset: { width: 0, height: 0 },
     shadowOpacity: 0.95,
     shadowRadius: 18,

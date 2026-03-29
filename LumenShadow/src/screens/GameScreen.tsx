@@ -10,11 +10,25 @@ import {
 import Animated, {
     useAnimatedStyle,
     useSharedValue,
+    withSequence,
     withTiming,
 } from "react-native-reanimated";
 import Svg from "react-native-svg";
 
-// Systems
+import { LightSource } from "../components/LightSource";
+import { Particles } from "../components/Particles";
+import { Platforms } from "../components/Platforms";
+import { Player } from "../components/Player";
+import { Portal } from "../components/Portal";
+import { Shadows } from "../components/Shadows";
+import { Spikes } from "../components/Spikes";
+import {
+    FxParticle,
+    getShakeOffset,
+    spawnAmbientAroundLight,
+    spawnBurst,
+    updateParticles,
+} from "../systems/FeedbackSystem";
 import { useGameLoop } from "../systems/GameLoop";
 import { checkHazardCollision, HazardData } from "../systems/HazardSystem";
 import {
@@ -30,31 +44,17 @@ import {
 } from "../systems/ScoreSystem";
 import {
     calculateShadowPolygons,
+    createShadowCollisionPlatforms,
     ShadowPolygon,
 } from "../systems/ShadowSystem";
 
-// Components
-import { LightSource } from "../components/LightSource";
-import { Platforms } from "../components/Platforms";
-import { Player } from "../components/Player";
-import { Portal } from "../components/Portal";
-import { Shadows } from "../components/Shadows";
-import { Spikes } from "../components/Spikes";
-
-// ─── Constants ───────────────────────────────────────────────────────────────
 const PLAYER_W = 46;
 const PLAYER_H = 64;
-const INITIAL_PLAYER: RigidBody = {
-  x: 50,
-  y: 150,
-  width: PLAYER_W,
-  height: PLAYER_H,
-  vx: 0,
-  vy: 0,
-  isGrounded: false,
-};
+const AUTO_RUN_SPEED = 210;
+const CAMERA_LERP = 0.11;
+const PARTICLE_SYNC_MS = 34;
+const AMBIENT_PARTICLE_INTERVAL_MS = 95;
 
-// ─── Overlay Component ───────────────────────────────────────────────────────
 const GameOverlay: React.FC<{
   label: string;
   color: string;
@@ -63,7 +63,7 @@ const GameOverlay: React.FC<{
   const opacity = useSharedValue(0);
 
   React.useEffect(() => {
-    opacity.value = withTiming(visible ? 1 : 0, { duration: 350 });
+    opacity.value = withTiming(visible ? 1 : 0, { duration: 280 });
   }, [visible, opacity]);
 
   const animStyle = useAnimatedStyle(() => ({ opacity: opacity.value }));
@@ -78,72 +78,91 @@ const GameOverlay: React.FC<{
   );
 };
 
-// ─── Main Screen ──────────────────────────────────────────────────────────────
 export const GameScreen: React.FC = () => {
   const { width, height } = useWindowDimensions();
-
-  // 1. SAFE BOOT GUARD
-  // Fixes "Invalid Constraints" crash. On many devices, dimensions start at 0.
-  // We wait for the first valid layout before initializing physics/platforms.
   const isReady = width > 0 && height > 0;
 
-  // 2. Dynamic Level Initialization
-  // We use useMemo to recalculate platform positions only when dimensions change.
-  // This replaces the stale 'useRef' that was causing the crash.
+  const levelWidth = useMemo(() => Math.max(width * 2.7, 2200), [width]);
+
   const platforms = useMemo<PlatformData[]>(() => {
     if (!isReady) return [];
+
     return [
-      { id: "floor", x: 0, y: height - 100, width: width, height: 100 },
-      { id: "wallLeft", x: -50, y: 0, width: 50, height: height },
-      { id: "wallRight", x: width, y: 0, width: 50, height: height },
-      {
-        id: "midPlat",
-        x: width / 2 - 60,
-        y: height - 270,
-        width: 120,
-        height: 22,
-      },
-      {
-        id: "highPlat",
-        x: width - 160,
-        y: height - 430,
-        width: 120,
-        height: 22,
-      },
-      { id: "leftPlat", x: 40, y: height - 340, width: 100, height: 22 },
+      { id: "floor", x: 0, y: height - 100, width: levelWidth, height: 100 },
+      { id: "wallLeft", x: -80, y: 0, width: 80, height },
+      { id: "wallRight", x: levelWidth, y: 0, width: 90, height },
+      { id: "midA", x: 350, y: height - 245, width: 180, height: 24 },
+      { id: "midB", x: 760, y: height - 360, width: 160, height: 24 },
+      { id: "midC", x: 1160, y: height - 290, width: 180, height: 24 },
+      { id: "midD", x: 1560, y: height - 430, width: 180, height: 24 },
     ];
-  }, [isReady, width, height]);
+  }, [height, isReady, levelWidth]);
 
   const hazards = useMemo<HazardData[]>(() => {
     if (!isReady) return [];
+
     return [
       {
-        id: "spikePit",
-        x: width / 2 - 110,
+        id: "spike-1",
+        x: 610,
         y: height - 122,
-        width: 220,
+        width: 230,
+        height: 22,
+        type: "spike",
+      },
+      {
+        id: "spike-2",
+        x: 1320,
+        y: height - 122,
+        width: 200,
         height: 22,
         type: "spike",
       },
     ];
-  }, [isReady, width, height]);
+  }, [height, isReady]);
 
   const goalPortal = useMemo(() => {
     if (!isReady) return { x: 0, y: 0, width: 0, height: 0 };
-    return { x: width - 90, y: height - 530, width: 64, height: 96 };
-  }, [isReady, width, height]);
+    return {
+      x: levelWidth - 180,
+      y: height - 520,
+      width: 64,
+      height: 96,
+    };
+  }, [height, isReady, levelWidth]);
 
-  // 3. Game State & Bindings
-  const playerX = useSharedValue(INITIAL_PLAYER.x);
-  const playerY = useSharedValue(INITIAL_PLAYER.y);
-  const playerState = useRef<RigidBody>({ ...INITIAL_PLAYER });
-  const lightPosition = useRef({ x: width / 2 || 150, y: 160 });
+  const playerX = useSharedValue(80);
+  const playerY = useSharedValue(height - 220);
+  const playerBounce = useSharedValue(0);
+  const playerFacing = useSharedValue(1);
+  const cameraX = useSharedValue(0);
+
+  const initialPlayer = useMemo<RigidBody>(
+    () => ({
+      x: 80,
+      y: height - 220,
+      width: PLAYER_W,
+      height: PLAYER_H,
+      vx: AUTO_RUN_SPEED,
+      vy: 0,
+      isGrounded: false,
+    }),
+    [height],
+  );
+
+  const playerState = useRef<RigidBody>({ ...initialPlayer });
+  const lightPosition = useRef({ x: width * 0.34 || 220, y: 170 });
   const jumpRequested = useRef(false);
 
   const [shadows, setShadows] = useState<ShadowPolygon[]>([]);
+  const [shadowCollisionPlatforms, setShadowCollisionPlatforms] = useState<
+    PlatformData[]
+  >([]);
+  const [particles, setParticles] = useState<FxParticle[]>([]);
   const [gameState, setGameState] = useState<
     "playing" | "gameover" | "victory"
   >("playing");
+
   const {
     scoreState,
     tick: tickScore,
@@ -151,9 +170,22 @@ export const GameScreen: React.FC = () => {
     markLevelComplete,
     getCurrentScoreState,
   } = useScoreSystem();
+
   const summaryNavigateTimeoutRef = useRef<ReturnType<
     typeof setTimeout
   > | null>(null);
+  const particleSyncAccumulatorRef = useRef(0);
+  const ambientParticleAccumulatorRef = useRef(0);
+  const particlesRef = useRef<FxParticle[]>([]);
+  const cameraXRef = useRef(0);
+  const shakeStateRef = useRef({ elapsedMs: 0, durationMs: 0, amplitude: 0 });
+
+  useEffect(() => {
+    playerX.value = initialPlayer.x;
+    playerY.value = initialPlayer.y;
+    playerState.current = { ...initialPlayer };
+    lightPosition.current = { x: width * 0.34 || 220, y: 170 };
+  }, [initialPlayer, playerX, playerY, width]);
 
   useEffect(() => {
     return () => {
@@ -163,48 +195,94 @@ export const GameScreen: React.FC = () => {
     };
   }, []);
 
-  // 4. Game Loop Orchestrator
+  const worldAnimStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: -cameraX.value }],
+  }));
+
   useGameLoop(
     (dt) => {
       if (!isReady || gameState !== "playing") return;
 
       tickScore(dt);
 
-      // A. Shadows Generation
       const generatedShadows = calculateShadowPolygons(
         lightPosition.current.x,
         lightPosition.current.y,
         platforms,
-        2500,
+        2400,
       );
-      setShadows(generatedShadows);
+      const generatedShadowPlatforms =
+        createShadowCollisionPlatforms(generatedShadows);
+      const allCollisionPlatforms = [...platforms, ...generatedShadowPlatforms];
 
-      // B. Physics Step
+      setShadows(generatedShadows);
+      setShadowCollisionPlatforms(generatedShadowPlatforms);
+
       const next = updatePhysicsAndCollisions(
         playerState.current,
-        platforms,
-        generatedShadows,
+        allCollisionPlatforms,
         dt,
         jumpRequested.current,
       );
       jumpRequested.current = false;
 
-      // C. Death/Hazard Check
+      if (next.hitWallDirection) {
+        next.vx = next.hitWallDirection > 0 ? -AUTO_RUN_SPEED : AUTO_RUN_SPEED;
+        playerFacing.value = next.vx >= 0 ? 1 : -1;
+      }
+
+      if (next.justLanded) {
+        playerBounce.value = withSequence(
+          withTiming(1, { duration: 90 }),
+          withTiming(0, { duration: 160 }),
+        );
+
+        particlesRef.current = [
+          ...particlesRef.current,
+          ...spawnBurst(
+            next.x + next.width / 2,
+            next.y + next.height,
+            9,
+            "rgba(171, 255, 239, 0.92)",
+            95,
+          ),
+        ];
+      }
+
       if (
         checkHazardCollision(next.x, next.y, next.width, next.height, hazards)
       ) {
         registerDeath();
         setGameState("gameover");
+
+        shakeStateRef.current = {
+          elapsedMs: 0,
+          durationMs: 420,
+          amplitude: 16,
+        };
+        particlesRef.current = [
+          ...particlesRef.current,
+          ...spawnBurst(
+            next.x + next.width / 2,
+            next.y + next.height / 2,
+            14,
+            "rgba(255, 136, 120, 0.9)",
+            150,
+          ),
+        ];
+
         setTimeout(() => {
-          playerState.current = { ...INITIAL_PLAYER };
-          playerX.value = INITIAL_PLAYER.x;
-          playerY.value = INITIAL_PLAYER.y;
+          playerState.current = {
+            ...initialPlayer,
+            vx: playerFacing.value >= 0 ? AUTO_RUN_SPEED : -AUTO_RUN_SPEED,
+          };
+          playerX.value = playerState.current.x;
+          playerY.value = playerState.current.y;
           setGameState("playing");
-        }, 800);
+        }, 850);
         return;
       }
 
-      // D. Victory Check
       if (
         checkTriggerOverlap(
           next.x,
@@ -221,7 +299,6 @@ export const GameScreen: React.FC = () => {
         markLevelComplete();
         setGameState("victory");
 
-        // Let the victory overlay breathe briefly before transitioning.
         if (!summaryNavigateTimeoutRef.current) {
           summaryNavigateTimeoutRef.current = setTimeout(() => {
             router.push({
@@ -231,62 +308,95 @@ export const GameScreen: React.FC = () => {
                 deaths: String(finalScore.deaths),
               },
             } as never);
-          }, 700);
+          }, 820);
         }
         return;
       }
 
-      // E. Sync State
       playerState.current = next;
       playerX.value = next.x;
       playerY.value = next.y;
+
+      const targetCamera = Math.max(
+        0,
+        Math.min(levelWidth - width, next.x - width * 0.34),
+      );
+      cameraXRef.current += (targetCamera - cameraXRef.current) * CAMERA_LERP;
+
+      if (shakeStateRef.current.elapsedMs < shakeStateRef.current.durationMs) {
+        shakeStateRef.current.elapsedMs += dt;
+      }
+
+      const shakeOffset = getShakeOffset(
+        shakeStateRef.current.elapsedMs,
+        shakeStateRef.current.durationMs,
+        shakeStateRef.current.amplitude,
+      );
+
+      cameraX.value = cameraXRef.current + shakeOffset;
+
+      ambientParticleAccumulatorRef.current += dt;
+      if (
+        ambientParticleAccumulatorRef.current >= AMBIENT_PARTICLE_INTERVAL_MS
+      ) {
+        ambientParticleAccumulatorRef.current = 0;
+        particlesRef.current.push(
+          spawnAmbientAroundLight(
+            lightPosition.current.x,
+            lightPosition.current.y,
+          ),
+        );
+      }
+
+      particlesRef.current = updateParticles(particlesRef.current, dt);
+
+      particleSyncAccumulatorRef.current += dt;
+      if (particleSyncAccumulatorRef.current >= PARTICLE_SYNC_MS) {
+        particleSyncAccumulatorRef.current = 0;
+        setParticles([...particlesRef.current]);
+      }
     },
     isReady && gameState === "playing",
   );
 
-  // Waiting for dimensions to settle
   if (!isReady) {
     return <View style={styles.root} />;
   }
 
   return (
     <View style={styles.root}>
-      {/* Background */}
       <ImageBackground
         source={require("../../assets/background.png")}
         style={StyleSheet.absoluteFill}
         resizeMode="cover"
       />
 
-      {/* Layer 1: SVG Shadows & Platforms */}
       <View
-        style={styles.canvas}
+        style={StyleSheet.absoluteFill}
         onTouchStart={() => {
           if (gameState === "playing") jumpRequested.current = true;
         }}
       >
-        <Svg width={width} height={height} style={StyleSheet.absoluteFill}>
-          <Shadows shadows={shadows} />
-          <Platforms platforms={platforms} />
-        </Svg>
-      </View>
+        <Animated.View style={[styles.worldContainer, worldAnimStyle]}>
+          <Svg width={levelWidth} height={height} style={styles.svgLayer}>
+            <Shadows shadows={shadows} opacity={0.54} />
+            <Platforms platforms={platforms} />
+            <Platforms
+              platforms={shadowCollisionPlatforms}
+              shadowColor={"rgba(94, 167, 255, 0.38)"}
+            />
+          </Svg>
 
-      {/* Layer 2: Sprites — pointerEvents in style (RN 0.76+) */}
-      <View style={[StyleSheet.absoluteFill, { pointerEvents: "none" }]}>
-        <Spikes hazards={hazards} />
-        <Player x={playerX} y={playerY} width={PLAYER_W} height={PLAYER_H} />
-      </View>
-
-      {/* Layer 3: HUD & Interactivity */}
-      <View style={[StyleSheet.absoluteFill, { pointerEvents: "box-none" }]}>
-        <View style={styles.scoreHud}>
-          <Text style={styles.scoreText}>
-            Time: {formatElapsedTime(getDisplayedElapsedMs(scoreState))}
-          </Text>
-          <Text style={styles.scoreText}>Deaths: {scoreState.deaths}</Text>
-        </View>
-
-        <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
+          <Spikes hazards={hazards} />
+          <Particles particles={particles} />
+          <Player
+            x={playerX}
+            y={playerY}
+            bounce={playerBounce}
+            facing={playerFacing}
+            width={PLAYER_W}
+            height={PLAYER_H}
+          />
           <Portal
             x={goalPortal.x}
             y={goalPortal.y}
@@ -294,27 +404,37 @@ export const GameScreen: React.FC = () => {
             height={goalPortal.height}
             isUnlocked={true}
           />
-
           <LightSource
-            initialX={width / 2}
-            initialY={160}
-            radius={36}
+            initialX={lightPosition.current.x}
+            initialY={lightPosition.current.y}
+            minX={20}
+            maxX={levelWidth - 20}
+            minY={40}
+            maxY={height - 130}
+            cameraX={cameraX}
+            radius={38}
             onPositionChange={(x, y) => {
               lightPosition.current = { x, y };
             }}
           />
-        </View>
+        </Animated.View>
       </View>
 
-      {/* Overlays */}
+      <View style={styles.scoreHud} pointerEvents="none">
+        <Text style={styles.scoreText}>
+          Time: {formatElapsedTime(getDisplayedElapsedMs(scoreState))}
+        </Text>
+        <Text style={styles.scoreText}>Deaths: {scoreState.deaths}</Text>
+      </View>
+
       <GameOverlay
-        label="💀  You Died"
-        color="rgba(120,0,0,0.55)"
+        label="You Died"
+        color="rgba(120,0,0,0.5)"
         visible={gameState === "gameover"}
       />
       <GameOverlay
-        label="✨  Level Complete!"
-        color="rgba(0,80,80,0.60)"
+        label="Level Complete"
+        color="rgba(0,80,80,0.56)"
         visible={gameState === "victory"}
       />
     </View>
@@ -326,15 +446,21 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: "#080811",
   },
-  canvas: {
+  worldContainer: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+  },
+  svgLayer: {
     ...StyleSheet.absoluteFillObject,
-    overflow: "hidden",
   },
   scoreHud: {
     position: "absolute",
-    top: 22,
+    top: 20,
     left: 16,
-    zIndex: 5,
+    zIndex: 10,
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 10,
@@ -355,11 +481,8 @@ const styles = StyleSheet.create({
   },
   overlayText: {
     color: "#FFFFFF",
-    fontSize: 34,
-    fontWeight: "700",
-    letterSpacing: 1.5,
-    textShadowColor: "rgba(0,0,0,0.8)",
-    textShadowOffset: { width: 0, height: 2 },
-    textShadowRadius: 12,
+    fontSize: 32,
+    fontWeight: "800",
+    letterSpacing: 1.1,
   },
 });
