@@ -1,13 +1,13 @@
-import React, { useEffect } from 'react';
-import { Image, StyleSheet } from 'react-native';
+import React, { useEffect } from "react";
+import { Image, StyleSheet } from "react-native";
 import Animated, {
-  useSharedValue,
-  useAnimatedStyle,
-  withRepeat,
-  withSequence,
-  withTiming,
-  Easing,
-} from 'react-native-reanimated';
+    Easing,
+    useAnimatedStyle,
+    useSharedValue,
+    withRepeat,
+    withSequence,
+    withTiming,
+} from "react-native-reanimated";
 
 const AnimatedImage = Animated.createAnimatedComponent(Image);
 
@@ -23,7 +23,7 @@ export interface PortalProps {
  * Portal (Goal) Component
  *
  * Renders the portal using `portal or goal.png` with a layered glow halo.
- * A slow breathing scale + rotating halo opacity creates an ethereal, 
+ * A slow breathing scale + rotating halo opacity creates an ethereal,
  * premium feel entirely on the UI thread via Reanimated.
  */
 export const Portal: React.FC<PortalProps> = ({
@@ -41,20 +41,23 @@ export const Portal: React.FC<PortalProps> = ({
       // Core gentle breathing
       pulseScale.value = withRepeat(
         withSequence(
-          withTiming(1.1, { duration: 1400, easing: Easing.inOut(Easing.sine) }),
-          withTiming(0.92, { duration: 1400, easing: Easing.inOut(Easing.sine) })
+          withTiming(1.1, { duration: 1400, easing: Easing.inOut(Easing.sin) }),
+          withTiming(0.92, {
+            duration: 1400,
+            easing: Easing.inOut(Easing.sin),
+          }),
         ),
         -1,
-        true
+        true,
       );
       // Independent halo pulsing — offset for layered depth
       glowOpacity.value = withRepeat(
         withSequence(
           withTiming(0.9, { duration: 900, easing: Easing.inOut(Easing.ease) }),
-          withTiming(0.3, { duration: 900, easing: Easing.inOut(Easing.ease) })
+          withTiming(0.3, { duration: 900, easing: Easing.inOut(Easing.ease) }),
         ),
         -1,
-        true
+        true,
       );
     } else {
       pulseScale.value = withTiming(1, { duration: 400 });
@@ -90,17 +93,13 @@ export const Portal: React.FC<PortalProps> = ({
     >
       {/* Outer ambient halo — same image, scaled up, low opacity */}
       <AnimatedImage
-        source={require('../../assets/portal or goal.png')}
-        style={[
-          styles.halo,
-          haloStyle,
-          { width: haloW, height: haloH },
-        ]}
+        source={require("../../assets/portal or goal.png")}
+        style={[styles.halo, haloStyle, { width: haloW, height: haloH }]}
         resizeMode="contain"
       />
       {/* Core portal sprite — perfectly centered over the halo */}
       <AnimatedImage
-        source={require('../../assets/portal or goal.png')}
+        source={require("../../assets/portal or goal.png")}
         style={[
           styles.core,
           coreStyle,
@@ -110,7 +109,7 @@ export const Portal: React.FC<PortalProps> = ({
             left: (haloW - width) / 2,
             top: (haloH - height) / 2,
             // Cyan portal glow
-            shadowColor: isUnlocked ? '#4FD1C5' : '#4A5568',
+            shadowColor: isUnlocked ? "#4FD1C5" : "#4A5568",
             shadowOpacity: isUnlocked ? 0.95 : 0.2,
           },
         ]}
@@ -122,15 +121,15 @@ export const Portal: React.FC<PortalProps> = ({
 
 const styles = StyleSheet.create({
   container: {
-    position: 'absolute',
+    position: "absolute",
   },
   halo: {
-    position: 'absolute',
+    position: "absolute",
     top: 0,
     left: 0,
   },
   core: {
-    position: 'absolute',
+    position: "absolute",
     shadowOffset: { width: 0, height: 0 },
     shadowRadius: 24,
     elevation: 22,

@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { Image, StyleSheet, View } from 'react-native';
+import { ImageBackground, StyleSheet, View } from 'react-native';
 import { HazardData } from '../systems/HazardSystem';
 
 interface SpikesProps {
@@ -9,9 +9,9 @@ interface SpikesProps {
 /**
  * Spikes Renderer Component
  *
- * Tiles `hazards.png` horizontally across the HazardData bounding box 
- * instead of computing calculated SVG polygons — far simpler rendering 
- * and visually matches the asset-based art style.
+ * Uses ImageBackground with resizeMode="cover" to fill the hazard zone
+ * cross-platform (iOS + Android). resizeMode="repeat" is NOT supported on iOS,
+ * so we rely on cover which scales the sprite to fill the bounding box cleanly.
  *
  * React.memo ensures stable hazard zones skip reconciliation every frame.
  */
@@ -24,8 +24,10 @@ export const Spikes: React.FC<SpikesProps> = React.memo(({ hazards }) => {
   return (
     <>
       {spikeZones.map((hazard) => (
-        <View
+        <ImageBackground
           key={hazard.id}
+          source={require('../../assets/hazards.png')}
+          resizeMode="cover"        // cross-platform: works on both iOS & Android
           style={[
             styles.hazardZone,
             {
@@ -35,13 +37,7 @@ export const Spikes: React.FC<SpikesProps> = React.memo(({ hazards }) => {
               height: hazard.height,
             },
           ]}
-        >
-          <Image
-            source={require('../../assets/hazards.png')}
-            style={styles.hazardImage}
-            resizeMode="repeat"
-          />
-        </View>
+        />
       ))}
     </>
   );
@@ -59,9 +55,5 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.8,
     shadowRadius: 10,
     elevation: 8,
-  },
-  hazardImage: {
-    width: '100%',
-    height: '100%',
   },
 });

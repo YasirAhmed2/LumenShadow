@@ -52,34 +52,4 @@ const styles = StyleSheet.create({
   },
 });
 
-/**
- * Player Physics & Movement Logic
- * Decoupled from React — safe to call 60x/s inside the GameLoop.
- */
-export const calculatePlayerPhysics = (
-  currentX: number,
-  currentY: number,
-  velocityY: number,
-  deltaTimeMs: number,
-  groundLevel: number,
-  jumpRequested: boolean = false
-) => {
-  const dt = deltaTimeMs / 1000;
-  const GRAVITY = 1500;
-  const JUMP_VELOCITY = -600;
 
-  let newVy = velocityY;
-  if (jumpRequested && currentY >= groundLevel) {
-    newVy = JUMP_VELOCITY;
-  }
-  newVy += GRAVITY * dt;
-
-  const newX = currentX;
-  let newY = currentY + newVy * dt;
-  if (newY >= groundLevel) {
-    newY = groundLevel;
-    newVy = 0;
-  }
-
-  return { x: newX, y: newY, vy: newVy };
-};
