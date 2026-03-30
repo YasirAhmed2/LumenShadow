@@ -7,7 +7,7 @@ import Animated, {
     withTiming,
 } from "react-native-reanimated";
 
-const LOAD_DURATION_MS = 1050;
+const LOAD_DURATION_MS = 1400;
 
 export default function LoadingScreen() {
   const opacity = useSharedValue(0);

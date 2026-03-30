@@ -52,10 +52,14 @@ export const LightSource: React.FC<LightSourceProps> = ({
   const pulse = useSharedValue(0);
 
   const clamp = (value: number, low: number, high: number) => {
+    'worklet';
     return Math.max(low, Math.min(high, value));
   };
 
-  const toCameraSpaceX = (x: number) => x - (cameraX?.value ?? 0);
+  const toCameraSpaceX = (x: number) => {
+    'worklet';
+    return x - (cameraX?.value ?? 0);
+  };
 
   const panGesture = Gesture.Pan()
     .onStart(() => {
