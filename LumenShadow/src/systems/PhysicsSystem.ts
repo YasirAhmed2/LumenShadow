@@ -10,7 +10,25 @@ export interface RigidBody {
   isGrounded?: boolean; // Useful state for animations or jumping logic
   justLanded?: boolean;
   hitWallDirection?: -1 | 1 | 0;
+  coyoteMsRemaining?: number;
+  jumpBufferMsRemaining?: number;
 }
+
+export interface PhysicsTuning {
+  gravity: number;
+  jumpVelocity: number;
+  maxFallSpeed: number;
+  coyoteTimeMs: number;
+  jumpBufferMs: number;
+}
+
+export const DEFAULT_PHYSICS_TUNING: PhysicsTuning = {
+  gravity: 1880,
+  jumpVelocity: -720,
+  maxFallSpeed: 1320,
+  coyoteTimeMs: 130,
+  jumpBufferMs: 135,
+};
 
 /**
  * Physicsystem
@@ -24,20 +42,36 @@ export const updatePhysicsAndCollisions = (
   platforms: PlatformData[],
   deltaTimeMs: number,
   jumpRequested: boolean = false,
+  tuning: PhysicsTuning = DEFAULT_PHYSICS_TUNING,
 ): RigidBody => {
   const dt = deltaTimeMs / 1000;
-
-  const GRAVITY = 2000; // px/s^2 downward force
-  const JUMP_VELOCITY = -750; // px/s upward burst
 
   let { x, y, width, height, vx, vy } = entity;
   const wasGrounded = !!entity.isGrounded;
 
-  if (jumpRequested && wasGrounded) {
-    vy = JUMP_VELOCITY;
+  let coyoteMsRemaining =
+    entity.coyoteMsRemaining ?? (wasGrounded ? tuning.coyoteTimeMs : 0);
+  let jumpBufferMsRemaining = entity.jumpBufferMsRemaining ?? 0;
+
+  if (jumpRequested) {
+    jumpBufferMsRemaining = tuning.jumpBufferMs;
+  } else {
+    jumpBufferMsRemaining = Math.max(0, jumpBufferMsRemaining - deltaTimeMs);
   }
 
-  vy += GRAVITY * dt;
+  if (wasGrounded) {
+    coyoteMsRemaining = tuning.coyoteTimeMs;
+  } else {
+    coyoteMsRemaining = Math.max(0, coyoteMsRemaining - deltaTimeMs);
+  }
+
+  if (jumpBufferMsRemaining > 0 && coyoteMsRemaining > 0) {
+    vy = tuning.jumpVelocity;
+    jumpBufferMsRemaining = 0;
+    coyoteMsRemaining = 0;
+  }
+
+  vy = Math.min(vy + tuning.gravity * dt, tuning.maxFallSpeed);
   let nextY = y + vy * dt;
   let isGrounded = false;
 
@@ -57,6 +91,18 @@ export const updatePhysicsAndCollisions = (
         nextY = p.y + p.height;
         vy = 0;
       }
+    }
+  }
+
+  if (isGrounded) {
+    coyoteMsRemaining = tuning.coyoteTimeMs;
+
+    // Buffered jump triggers on the first grounded frame for responsive controls.
+    if (jumpBufferMsRemaining > 0) {
+      vy = tuning.jumpVelocity;
+      isGrounded = false;
+      jumpBufferMsRemaining = 0;
+      coyoteMsRemaining = 0;
     }
   }
 
@@ -90,6 +136,8 @@ export const updatePhysicsAndCollisions = (
     isGrounded,
     justLanded,
     hitWallDirection,
+    coyoteMsRemaining,
+    jumpBufferMsRemaining,
   };
 };
 

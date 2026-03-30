@@ -2,6 +2,8 @@ import { router } from "expo-router";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
     ImageBackground,
+    Platform,
+    Pressable,
     StyleSheet,
     Text,
     useWindowDimensions,
@@ -50,10 +52,21 @@ import {
 
 const PLAYER_W = 46;
 const PLAYER_H = 64;
-const AUTO_RUN_SPEED = 210;
+const AUTO_RUN_SPEED = 188;
 const CAMERA_LERP = 0.11;
 const PARTICLE_SYNC_MS = 34;
 const AMBIENT_PARTICLE_INTERVAL_MS = 95;
+
+const isJumpKey = (value: string): boolean => {
+  const normalized = value.toLowerCase();
+  return (
+    normalized === "space" ||
+    normalized === " " ||
+    normalized === "arrowup" ||
+    normalized === "keyw" ||
+    normalized === "w"
+  );
+};
 
 const GameOverlay: React.FC<{
   label: string;
@@ -81,6 +94,7 @@ const GameOverlay: React.FC<{
 export const GameScreen: React.FC = () => {
   const { width, height } = useWindowDimensions();
   const isReady = width > 0 && height > 0;
+  const isMobile = Platform.OS !== "web";
 
   const levelWidth = useMemo(() => Math.max(width * 2.7, 2200), [width]);
 
@@ -104,17 +118,17 @@ export const GameScreen: React.FC = () => {
     return [
       {
         id: "spike-1",
-        x: 610,
+        x: 720,
         y: height - 122,
-        width: 230,
+        width: 170,
         height: 22,
         type: "spike",
       },
       {
         id: "spike-2",
-        x: 1320,
+        x: 1460,
         y: height - 122,
-        width: 200,
+        width: 170,
         height: 22,
         type: "spike",
       },
@@ -180,6 +194,11 @@ export const GameScreen: React.FC = () => {
   const cameraXRef = useRef(0);
   const shakeStateRef = useRef({ elapsedMs: 0, durationMs: 0, amplitude: 0 });
 
+  const requestJump = React.useCallback(() => {
+    if (gameState !== "playing") return;
+    jumpRequested.current = true;
+  }, [gameState]);
+
   useEffect(() => {
     playerX.value = initialPlayer.x;
     playerY.value = initialPlayer.y;
@@ -194,6 +213,24 @@ export const GameScreen: React.FC = () => {
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (Platform.OS !== "web") return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.repeat) return;
+
+      if (isJumpKey(event.code) || isJumpKey(event.key)) {
+        event.preventDefault();
+        requestJump();
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown, { passive: false });
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [requestJump]);
 
   const worldAnimStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: -cameraX.value }],
@@ -373,9 +410,8 @@ export const GameScreen: React.FC = () => {
 
       <View
         style={StyleSheet.absoluteFill}
-        onTouchStart={() => {
-          if (gameState === "playing") jumpRequested.current = true;
-        }}
+        onTouchStart={requestJump}
+        onPointerDown={requestJump}
       >
         <Animated.View style={[styles.worldContainer, worldAnimStyle]}>
           <Svg width={levelWidth} height={height} style={styles.svgLayer}>
@@ -427,6 +463,20 @@ export const GameScreen: React.FC = () => {
         <Text style={styles.scoreText}>Deaths: {scoreState.deaths}</Text>
       </View>
 
+      {isMobile && (
+        <View style={styles.jumpButtonWrap} pointerEvents="box-none">
+          <Pressable
+            style={({ pressed }) => [
+              styles.jumpButton,
+              pressed && styles.jumpButtonPressed,
+            ]}
+            onPressIn={requestJump}
+          >
+            <Text style={styles.jumpButtonText}>JUMP</Text>
+          </Pressable>
+        </View>
+      )}
+
       <GameOverlay
         label="You Died"
         color="rgba(120,0,0,0.5)"
@@ -473,6 +523,37 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: "700",
     letterSpacing: 0.3,
+  },
+  jumpButtonWrap: {
+    position: "absolute",
+    right: 18,
+    bottom: 24,
+    zIndex: 20,
+  },
+  jumpButton: {
+    minWidth: 96,
+    height: 96,
+    borderRadius: 48,
+    justifyContent: "center",
+    alignItems: "center",
+    backgroundColor: "rgba(26, 44, 76, 0.68)",
+    borderWidth: 2,
+    borderColor: "rgba(104, 248, 226, 0.72)",
+    shadowColor: "#0EF0CD",
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.45,
+    shadowRadius: 12,
+    elevation: 8,
+  },
+  jumpButtonPressed: {
+    transform: [{ scale: 0.94 }],
+    backgroundColor: "rgba(38, 66, 108, 0.85)",
+  },
+  jumpButtonText: {
+    color: "#EFFFFC",
+    fontSize: 16,
+    fontWeight: "900",
+    letterSpacing: 1,
   },
   overlay: {
     ...StyleSheet.absoluteFillObject,
