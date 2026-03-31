@@ -104,6 +104,7 @@ export function useScoreSystem() {
   const registerDeath = () => {
     scoreRef.current.deaths += 1;
     publish();
+    return scoreRef.current.deaths;
   };
 
   const markLevelComplete = () => {

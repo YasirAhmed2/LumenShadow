@@ -21,6 +21,9 @@ const GAME_ASSETS = [
   require('../../assets/portal or goal.png'),
   require('../../assets/hazards.png'),
   require('../../assets/logo.png'),
+  require('../../assets/backgroundMusic.mp3'),
+  require('../../assets/JumpSound.mp3'),
+  require('../../assets/gameOver.mp3'),
 ];
 
 async function preloadAssets(): Promise<void> {

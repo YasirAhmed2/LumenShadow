@@ -1,3 +1,4 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { router } from "expo-router";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -49,6 +50,17 @@ import {
     createShadowCollisionPlatforms,
     ShadowPolygon,
 } from "../systems/ShadowSystem";
+import {
+  pauseBackgroundMusicLoop,
+  playBackgroundMusicLoop,
+  playGameOverSoundEffect,
+  playJumpSoundEffect,
+  resumeBackgroundMusicLoop,
+  setEffectsMuted,
+  setMusicMuted,
+  stopBackgroundMusicLoop,
+  unloadGameAudio,
+} from "../utils/audio";
 
 const PLAYER_W = 46;
 const PLAYER_H = 64;
@@ -56,6 +68,19 @@ const AUTO_RUN_SPEED = 188;
 const CAMERA_LERP = 0.11;
 const PARTICLE_SYNC_MS = 34;
 const AMBIENT_PARTICLE_INTERVAL_MS = 95;
+const DEATH_LIMIT = 3;
+const RESPAWN_DELAY_MS = 850;
+const GAME_OVER_NAV_DELAY_MS = 700;
+const AUDIO_SETTINGS_STORAGE_KEY = "lumenshadow.audio.settings.v1";
+
+const BACKGROUND_MUSIC_SOURCE = require("../../assets/backgroundMusic.mp3");
+const JUMP_SOUND_SOURCE = require("../../assets/JumpSound.mp3");
+const GAME_OVER_SOUND_SOURCE = require("../../assets/gameOver.mp3");
+
+type AudioSettings = {
+  musicMuted: boolean;
+  effectsMuted: boolean;
+};
 
 const isJumpKey = (value: string): boolean => {
   const normalized = value.toLowerCase();
@@ -173,8 +198,12 @@ export const GameScreen: React.FC = () => {
     PlatformData[]
   >([]);
   const [particles, setParticles] = useState<FxParticle[]>([]);
+  const [isPaused, setIsPaused] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [musicMuted, setMusicMutedUi] = useState(false);
+  const [effectsMuted, setEffectsMutedUi] = useState(false);
   const [gameState, setGameState] = useState<
-    "playing" | "gameover" | "victory"
+    "playing" | "gameover" | "victory" | "finalgameover"
   >("playing");
 
   const {
@@ -195,9 +224,57 @@ export const GameScreen: React.FC = () => {
   const shakeStateRef = useRef({ elapsedMs: 0, durationMs: 0, amplitude: 0 });
 
   const requestJump = React.useCallback(() => {
-    if (gameState !== "playing") return;
+    if (gameState !== "playing" || isPaused) return;
     jumpRequested.current = true;
+  }, [gameState, isPaused]);
+
+  const persistAudioSettings = React.useCallback(
+    async (settings: AudioSettings) => {
+      try {
+        await AsyncStorage.setItem(
+          AUDIO_SETTINGS_STORAGE_KEY,
+          JSON.stringify(settings),
+        );
+      } catch (error) {
+        console.warn("Failed to persist audio settings", error);
+      }
+    },
+    [],
+  );
+
+  const togglePause = React.useCallback(() => {
+    if (gameState !== "playing") return;
+    setIsPaused((prev) => !prev);
   }, [gameState]);
+
+  const toggleSettingsDrawer = React.useCallback(() => {
+    setIsSettingsOpen((prev) => !prev);
+  }, []);
+
+  const toggleMusicMute = React.useCallback(() => {
+    const next = !musicMuted;
+    setMusicMutedUi(next);
+
+    void setMusicMuted(next).catch((error) => {
+      console.warn("Failed to toggle music mute", error);
+    });
+
+    void persistAudioSettings({
+      musicMuted: next,
+      effectsMuted,
+    });
+  }, [effectsMuted, musicMuted, persistAudioSettings]);
+
+  const toggleEffectsMute = React.useCallback(() => {
+    const next = !effectsMuted;
+    setEffectsMutedUi(next);
+    setEffectsMuted(next);
+
+    void persistAudioSettings({
+      musicMuted,
+      effectsMuted: next,
+    });
+  }, [effectsMuted, musicMuted, persistAudioSettings]);
 
   useEffect(() => {
     playerX.value = initialPlayer.x;
@@ -211,14 +288,83 @@ export const GameScreen: React.FC = () => {
       if (summaryNavigateTimeoutRef.current) {
         clearTimeout(summaryNavigateTimeoutRef.current);
       }
+
+      void unloadGameAudio();
     };
   }, []);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    const startMusic = async () => {
+      try {
+        if (!isMounted) return;
+
+        let loadedSettings: AudioSettings = {
+          musicMuted: false,
+          effectsMuted: false,
+        };
+
+        const stored = await AsyncStorage.getItem(AUDIO_SETTINGS_STORAGE_KEY);
+        if (stored) {
+          const parsed = JSON.parse(stored) as Partial<AudioSettings>;
+          loadedSettings = {
+            musicMuted: !!parsed.musicMuted,
+            effectsMuted: !!parsed.effectsMuted,
+          };
+        }
+
+        setMusicMutedUi(loadedSettings.musicMuted);
+        setEffectsMutedUi(loadedSettings.effectsMuted);
+        setEffectsMuted(loadedSettings.effectsMuted);
+        await setMusicMuted(loadedSettings.musicMuted);
+
+        await playBackgroundMusicLoop(BACKGROUND_MUSIC_SOURCE);
+      } catch (error) {
+        console.warn("Failed to start background music", error);
+      }
+    };
+
+    void startMusic();
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (gameState !== "playing") return;
+
+    if (isPaused) {
+      void pauseBackgroundMusicLoop().catch((error) => {
+        console.warn("Failed to pause background music", error);
+      });
+      return;
+    }
+
+    void resumeBackgroundMusicLoop().catch((error) => {
+      console.warn("Failed to resume background music", error);
+    });
+  }, [gameState, isPaused]);
 
   useEffect(() => {
     if (Platform.OS !== "web") return;
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.repeat) return;
+
+      const normalizedCode = event.code.toLowerCase();
+      const normalizedKey = event.key.toLowerCase();
+
+      if (
+        normalizedCode === "keyp" ||
+        normalizedKey === "p" ||
+        normalizedKey === "escape"
+      ) {
+        event.preventDefault();
+        togglePause();
+        return;
+      }
 
       if (isJumpKey(event.code) || isJumpKey(event.key)) {
         event.preventDefault();
@@ -230,7 +376,7 @@ export const GameScreen: React.FC = () => {
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [requestJump]);
+  }, [requestJump, togglePause]);
 
   const worldAnimStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: -cameraX.value }],
@@ -261,6 +407,17 @@ export const GameScreen: React.FC = () => {
         dt,
         jumpRequested.current,
       );
+
+      if (
+        gameState === "playing" &&
+        next.vy < -120 &&
+        playerState.current.vy >= -20
+      ) {
+        void playJumpSoundEffect(JUMP_SOUND_SOURCE).catch((error) => {
+          console.warn("Failed to play jump effect", error);
+        });
+      }
+
       jumpRequested.current = false;
 
       if (next.hitWallDirection) {
@@ -289,8 +446,41 @@ export const GameScreen: React.FC = () => {
       if (
         checkHazardCollision(next.x, next.y, next.width, next.height, hazards)
       ) {
-        registerDeath();
+        const deathCount = registerDeath();
+
+        if (deathCount >= DEATH_LIMIT) {
+          setGameState("finalgameover");
+
+          if (!summaryNavigateTimeoutRef.current) {
+            void stopBackgroundMusicLoop().catch((error) => {
+              console.warn("Failed to stop background music", error);
+            });
+
+            void playGameOverSoundEffect(GAME_OVER_SOUND_SOURCE).catch(
+              (error) => {
+                console.warn("Failed to play game over effect", error);
+              },
+            );
+
+            summaryNavigateTimeoutRef.current = setTimeout(() => {
+              const finalScore = getCurrentScoreState();
+              router.replace({
+                pathname: "/game-over" as never,
+                params: {
+                  timeMs: String(
+                    Math.round(getDisplayedElapsedMs(finalScore)),
+                  ),
+                  deaths: String(finalScore.deaths),
+                },
+              } as never);
+            }, GAME_OVER_NAV_DELAY_MS);
+          }
+
+          return;
+        }
+
         setGameState("gameover");
+        setIsPaused(false);
 
         shakeStateRef.current = {
           elapsedMs: 0,
@@ -316,7 +506,8 @@ export const GameScreen: React.FC = () => {
           playerX.value = playerState.current.x;
           playerY.value = playerState.current.y;
           setGameState("playing");
-        }, 850);
+          setIsPaused(false);
+        }, RESPAWN_DELAY_MS);
         return;
       }
 
@@ -335,6 +526,9 @@ export const GameScreen: React.FC = () => {
         const finalScore = getCurrentScoreState();
         markLevelComplete();
         setGameState("victory");
+        void stopBackgroundMusicLoop().catch((error) => {
+          console.warn("Failed to stop background music", error);
+        });
 
         if (!summaryNavigateTimeoutRef.current) {
           summaryNavigateTimeoutRef.current = setTimeout(() => {
@@ -393,7 +587,7 @@ export const GameScreen: React.FC = () => {
         setParticles([...particlesRef.current]);
       }
     },
-    isReady && gameState === "playing",
+    isReady && gameState === "playing" && !isPaused,
   );
 
   if (!isReady) {
@@ -463,6 +657,39 @@ export const GameScreen: React.FC = () => {
         <Text style={styles.scoreText}>Deaths: {scoreState.deaths}</Text>
       </View>
 
+      <View style={styles.controlHud}>
+        <Pressable
+          style={styles.controlButton}
+          onPress={togglePause}
+          disabled={gameState !== "playing"}
+        >
+          <Text style={styles.controlButtonText}>
+            {isPaused ? "Resume" : "Pause"}
+          </Text>
+        </Pressable>
+
+        <Pressable style={styles.controlButton} onPress={toggleSettingsDrawer}>
+          <Text style={styles.controlButtonText}>
+            {isSettingsOpen ? "Close Settings" : "Settings"}
+          </Text>
+        </Pressable>
+
+        {isSettingsOpen && (
+          <View style={styles.settingsDrawer}>
+            <Pressable style={styles.drawerButton} onPress={toggleMusicMute}>
+              <Text style={styles.drawerButtonText}>
+                {musicMuted ? "Unmute Music" : "Mute Music"}
+              </Text>
+            </Pressable>
+            <Pressable style={styles.drawerButton} onPress={toggleEffectsMute}>
+              <Text style={styles.drawerButtonText}>
+                {effectsMuted ? "Unmute FX" : "Mute FX"}
+              </Text>
+            </Pressable>
+          </View>
+        )}
+      </View>
+
       {isMobile && (
         <View style={styles.jumpButtonWrap} pointerEvents="box-none">
           <Pressable
@@ -478,14 +705,19 @@ export const GameScreen: React.FC = () => {
       )}
 
       <GameOverlay
-        label="You Died"
+        label={gameState === "finalgameover" ? "Game Over" : "You Died"}
         color="rgba(120,0,0,0.5)"
-        visible={gameState === "gameover"}
+        visible={gameState === "gameover" || gameState === "finalgameover"}
       />
       <GameOverlay
         label="Level Complete"
         color="rgba(0,80,80,0.56)"
         visible={gameState === "victory"}
+      />
+      <GameOverlay
+        label="Paused"
+        color="rgba(0, 0, 0, 0.42)"
+        visible={isPaused && gameState === "playing"}
       />
     </View>
   );
@@ -523,6 +755,56 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: "700",
     letterSpacing: 0.3,
+  },
+  controlHud: {
+    position: "absolute",
+    top: 18,
+    right: 12,
+    zIndex: 12,
+    gap: 8,
+    alignItems: "flex-end",
+  },
+  controlButton: {
+    minHeight: 34,
+    minWidth: 114,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    justifyContent: "center",
+    alignItems: "center",
+    backgroundColor: "rgba(7, 19, 35, 0.76)",
+    borderWidth: 1,
+    borderColor: "rgba(122, 226, 246, 0.38)",
+  },
+  controlButtonText: {
+    color: "#D8F8FF",
+    fontSize: 12,
+    fontWeight: "800",
+    letterSpacing: 0.3,
+  },
+  settingsDrawer: {
+    minWidth: 146,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "rgba(122, 226, 246, 0.34)",
+    backgroundColor: "rgba(8, 17, 30, 0.92)",
+    padding: 8,
+    gap: 8,
+  },
+  drawerButton: {
+    minHeight: 34,
+    borderRadius: 9,
+    paddingHorizontal: 10,
+    justifyContent: "center",
+    alignItems: "center",
+    backgroundColor: "rgba(18, 39, 62, 0.92)",
+    borderWidth: 1,
+    borderColor: "rgba(126, 241, 234, 0.35)",
+  },
+  drawerButtonText: {
+    color: "#E0FCFF",
+    fontSize: 12,
+    fontWeight: "800",
+    letterSpacing: 0.2,
   },
   jumpButtonWrap: {
     position: "absolute",
