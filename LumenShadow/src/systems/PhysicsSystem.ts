@@ -24,7 +24,7 @@ export interface PhysicsTuning {
 
 export const DEFAULT_PHYSICS_TUNING: PhysicsTuning = {
   gravity: 1880,
-  jumpVelocity: -720,
+  jumpVelocity: -920,
   maxFallSpeed: 1320,
   coyoteTimeMs: 130,
   jumpBufferMs: 135,

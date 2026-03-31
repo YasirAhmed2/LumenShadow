@@ -70,8 +70,10 @@ const PARTICLE_SYNC_MS = 34;
 const AMBIENT_PARTICLE_INTERVAL_MS = 95;
 const DEATH_LIMIT = 3;
 const RESPAWN_DELAY_MS = 850;
-const GAME_OVER_NAV_DELAY_MS = 700;
+const GAME_OVER_NAV_DELAY_MS = 2200;
 const AUDIO_SETTINGS_STORAGE_KEY = "lumenshadow.audio.settings.v1";
+const GOAL_WIDTH = 64;
+const GOAL_HEIGHT = 96;
 
 const BACKGROUND_MUSIC_SOURCE = require("../../assets/backgroundMusic.mp3");
 const JUMP_SOUND_SOURCE = require("../../assets/JumpSound.mp3");
@@ -81,6 +83,33 @@ type AudioSettings = {
   musicMuted: boolean;
   effectsMuted: boolean;
 };
+
+function createDynamicGoalPortal(levelWidth: number, height: number) {
+  const candidates = [
+    { x: 430, y: height - 245 - GOAL_HEIGHT },
+    { x: 790, y: height - 360 - GOAL_HEIGHT },
+    { x: 1200, y: height - 290 - GOAL_HEIGHT },
+    { x: 1600, y: height - 430 - GOAL_HEIGHT },
+    { x: Math.max(980, levelWidth - 220), y: height - 100 - GOAL_HEIGHT },
+  ];
+
+  const safeCandidates = candidates.filter(
+    (candidate) =>
+      candidate.x > 40 &&
+      candidate.x + GOAL_WIDTH < levelWidth - 40 &&
+      candidate.y > 30,
+  );
+
+  const pool = safeCandidates.length > 0 ? safeCandidates : candidates;
+  const selected = pool[Math.floor(Math.random() * pool.length)];
+
+  return {
+    x: selected.x,
+    y: selected.y,
+    width: GOAL_WIDTH,
+    height: GOAL_HEIGHT,
+  };
+}
 
 const isJumpKey = (value: string): boolean => {
   const normalized = value.toLowerCase();
@@ -162,12 +191,7 @@ export const GameScreen: React.FC = () => {
 
   const goalPortal = useMemo(() => {
     if (!isReady) return { x: 0, y: 0, width: 0, height: 0 };
-    return {
-      x: levelWidth - 180,
-      y: height - 520,
-      width: 64,
-      height: 96,
-    };
+    return createDynamicGoalPortal(levelWidth, height);
   }, [height, isReady, levelWidth]);
 
   const playerX = useSharedValue(80);
@@ -209,6 +233,7 @@ export const GameScreen: React.FC = () => {
   const {
     scoreState,
     tick: tickScore,
+    registerJump,
     registerDeath,
     markLevelComplete,
     getCurrentScoreState,
@@ -413,6 +438,7 @@ export const GameScreen: React.FC = () => {
         next.vy < -120 &&
         playerState.current.vy >= -20
       ) {
+        registerJump();
         void playJumpSoundEffect(JUMP_SOUND_SOURCE).catch((error) => {
           console.warn("Failed to play jump effect", error);
         });
@@ -470,6 +496,7 @@ export const GameScreen: React.FC = () => {
                   timeMs: String(
                     Math.round(getDisplayedElapsedMs(finalScore)),
                   ),
+                  score: String(Math.round(finalScore.score)),
                   deaths: String(finalScore.deaths),
                 },
               } as never);
@@ -536,6 +563,7 @@ export const GameScreen: React.FC = () => {
               pathname: "/summary" as never,
               params: {
                 timeMs: String(Math.round(getDisplayedElapsedMs(finalScore))),
+                score: String(Math.round(finalScore.score)),
                 deaths: String(finalScore.deaths),
               },
             } as never);
@@ -654,6 +682,7 @@ export const GameScreen: React.FC = () => {
         <Text style={styles.scoreText}>
           Time: {formatElapsedTime(getDisplayedElapsedMs(scoreState))}
         </Text>
+        <Text style={styles.scoreText}>Score: {Math.round(scoreState.score)}</Text>
         <Text style={styles.scoreText}>Deaths: {scoreState.deaths}</Text>
       </View>
 

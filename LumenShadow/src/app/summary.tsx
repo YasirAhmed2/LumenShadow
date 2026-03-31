@@ -13,29 +13,24 @@ import Animated, {
     withTiming,
 } from "react-native-reanimated";
 import { SafeAreaView } from "react-native-safe-area-context";
-import {
-    calculatePerformanceRating,
-    formatElapsedTime,
-} from "../systems/ScoreSystem";
+import { formatElapsedTime } from "../systems/ScoreSystem";
 
 const AnimatedView = Animated.createAnimatedComponent(View);
 
-function clampNumber(value: number, min: number, max: number) {
-  return Math.max(min, Math.min(max, value));
-}
-
 export default function SummaryScreen() {
-  const params = useLocalSearchParams<{ timeMs?: string; deaths?: string }>();
+  const params = useLocalSearchParams<{
+    timeMs?: string;
+    deaths?: string;
+    score?: string;
+  }>();
 
   const parsedTimeMs = Number.parseInt(String(params.timeMs ?? "0"), 10);
   const parsedDeaths = Number.parseInt(String(params.deaths ?? "0"), 10);
+  const parsedScore = Number.parseInt(String(params.score ?? "0"), 10);
 
   const timeMs = Number.isFinite(parsedTimeMs) ? Math.max(0, parsedTimeMs) : 0;
   const deaths = Number.isFinite(parsedDeaths) ? Math.max(0, parsedDeaths) : 0;
-
-  const rating = calculatePerformanceRating(timeMs, deaths);
-  const stars = "★".repeat(clampNumber(rating.stars, 1, 3));
-  const emptyStars = "☆".repeat(3 - clampNumber(rating.stars, 1, 3));
+  const score = Number.isFinite(parsedScore) ? Math.max(0, parsedScore) : 0;
 
   const opacity = useSharedValue(0);
   const translateY = useSharedValue(22);
@@ -61,28 +56,23 @@ export default function SummaryScreen() {
       <SafeAreaView style={styles.safeArea}>
         <AnimatedView style={[styles.card, cardAnimStyle]}>
           <Text style={styles.title}>Level Complete</Text>
-          <Text style={styles.subtitle}>Your run summary</Text>
+          <Text style={styles.subtitle}>Congratulations! You Win</Text>
 
           <View style={styles.metricsWrap}>
             <View style={styles.metricRow}>
-              <Text style={styles.metricLabel}>Time Taken</Text>
+              <Text style={styles.metricLabel}>Total Time Taken</Text>
               <Text style={styles.metricValue}>
                 {formatElapsedTime(timeMs)}
               </Text>
             </View>
             <View style={styles.metricRow}>
-              <Text style={styles.metricLabel}>Death Count</Text>
+              <Text style={styles.metricLabel}>Score</Text>
+              <Text style={styles.metricValue}>{score}</Text>
+            </View>
+            <View style={styles.metricRow}>
+              <Text style={styles.metricLabel}>Hazard Hits</Text>
               <Text style={styles.metricValue}>{deaths}</Text>
             </View>
-          </View>
-
-          <View style={styles.ratingWrap}>
-            <Text style={styles.ratingLabel}>Performance</Text>
-            <Text style={styles.starsText}>
-              {stars}
-              <Text style={styles.emptyStarsText}>{emptyStars}</Text>
-            </Text>
-            <Text style={styles.ratingValue}>{rating.label}</Text>
           </View>
 
           <View style={styles.actions}>
@@ -168,32 +158,6 @@ const styles = StyleSheet.create({
   metricValue: {
     color: "#F2FFFB",
     fontSize: 18,
-    fontWeight: "800",
-  },
-  ratingWrap: {
-    marginTop: 16,
-    alignItems: "center",
-  },
-  ratingLabel: {
-    color: "#8CB7C8",
-    fontSize: 14,
-    fontWeight: "700",
-    letterSpacing: 0.4,
-  },
-  starsText: {
-    color: "#FFD96A",
-    fontSize: 34,
-    marginTop: 8,
-    letterSpacing: 2,
-    fontWeight: "800",
-  },
-  emptyStarsText: {
-    color: "rgba(255, 217, 106, 0.32)",
-  },
-  ratingValue: {
-    color: "#D4FFF3",
-    marginTop: 6,
-    fontSize: 16,
     fontWeight: "800",
   },
   actions: {

@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 
 export interface ScoreState {
   elapsedMs: number;
+  score: number;
   deaths: number;
   isComplete: boolean;
   completedAtMs: number | null;
@@ -25,10 +26,13 @@ export const DEFAULT_PERFORMANCE_RATING_CONFIG: PerformanceRatingConfig = {
 };
 
 const HUD_SYNC_INTERVAL_MS = 100;
+const SCORE_PER_SECOND = 5;
+const JUMP_BONUS_POINTS = 10;
 
 export function createInitialScoreState(): ScoreState {
   return {
     elapsedMs: 0,
+    score: 0,
     deaths: 0,
     isComplete: false,
     completedAtMs: null,
@@ -91,6 +95,7 @@ export function useScoreSystem() {
 
     const safeDelta = Math.max(0, deltaTimeMs);
     scoreRef.current.elapsedMs += safeDelta;
+    scoreRef.current.score += (safeDelta / 1000) * SCORE_PER_SECOND;
 
     if (
       scoreRef.current.elapsedMs - lastHudSyncElapsedMsRef.current >=
@@ -103,8 +108,15 @@ export function useScoreSystem() {
 
   const registerDeath = () => {
     scoreRef.current.deaths += 1;
+    const deathPenalty = scoreRef.current.deaths * 5;
+    scoreRef.current.score = Math.max(0, scoreRef.current.score - deathPenalty);
     publish();
     return scoreRef.current.deaths;
+  };
+
+  const registerJump = () => {
+    scoreRef.current.score += JUMP_BONUS_POINTS;
+    publish();
   };
 
   const markLevelComplete = () => {
@@ -126,6 +138,7 @@ export function useScoreSystem() {
   return {
     scoreState,
     tick,
+    registerJump,
     registerDeath,
     markLevelComplete,
     reset,
