@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 
 export interface ScoreState {
   elapsedMs: number;
@@ -26,8 +26,8 @@ export const DEFAULT_PERFORMANCE_RATING_CONFIG: PerformanceRatingConfig = {
 };
 
 const HUD_SYNC_INTERVAL_MS = 100;
-const SCORE_PER_SECOND = 5;
-const JUMP_BONUS_POINTS = 10;
+const JUMP_BONUS_POINTS = 5;
+const HAZARD_CROSS_BONUS_POINTS = 10;
 
 export function createInitialScoreState(): ScoreState {
   return {
@@ -86,16 +86,15 @@ export function useScoreSystem() {
   const [scoreState, setScoreState] = useState<ScoreState>(scoreRef.current);
   const lastHudSyncElapsedMsRef = useRef(0);
 
-  const publish = () => {
+  const publish = useCallback(() => {
     setScoreState({ ...scoreRef.current });
-  };
+  }, []);
 
-  const tick = (deltaTimeMs: number) => {
+  const tick = useCallback((deltaTimeMs: number) => {
     if (scoreRef.current.isComplete) return;
 
     const safeDelta = Math.max(0, deltaTimeMs);
     scoreRef.current.elapsedMs += safeDelta;
-    scoreRef.current.score += (safeDelta / 1000) * SCORE_PER_SECOND;
 
     if (
       scoreRef.current.elapsedMs - lastHudSyncElapsedMsRef.current >=
@@ -104,41 +103,47 @@ export function useScoreSystem() {
       lastHudSyncElapsedMsRef.current = scoreRef.current.elapsedMs;
       publish();
     }
-  };
+  }, [publish]);
 
-  const registerDeath = () => {
+  const registerDeath = useCallback(() => {
     scoreRef.current.deaths += 1;
     const deathPenalty = scoreRef.current.deaths * 5;
     scoreRef.current.score = Math.max(0, scoreRef.current.score - deathPenalty);
     publish();
     return scoreRef.current.deaths;
-  };
+  }, [publish]);
 
-  const registerJump = () => {
+  const registerJump = useCallback(() => {
     scoreRef.current.score += JUMP_BONUS_POINTS;
     publish();
-  };
+  }, [publish]);
 
-  const markLevelComplete = () => {
+  const registerHazardCross = useCallback(() => {
+    scoreRef.current.score += HAZARD_CROSS_BONUS_POINTS;
+    publish();
+  }, [publish]);
+
+  const markLevelComplete = useCallback(() => {
     if (scoreRef.current.isComplete) return;
 
     scoreRef.current.isComplete = true;
     scoreRef.current.completedAtMs = scoreRef.current.elapsedMs;
     publish();
-  };
+  }, [publish]);
 
-  const reset = () => {
+  const reset = useCallback(() => {
     scoreRef.current = createInitialScoreState();
     lastHudSyncElapsedMsRef.current = 0;
     publish();
-  };
+  }, [publish]);
 
-  const getCurrentScoreState = () => scoreRef.current;
+  const getCurrentScoreState = useCallback(() => scoreRef.current, []);
 
   return {
     scoreState,
     tick,
     registerJump,
+    registerHazardCross,
     registerDeath,
     markLevelComplete,
     reset,

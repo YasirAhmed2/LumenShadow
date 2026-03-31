@@ -30,9 +30,30 @@ export const checkHazardCollision = (
   const hitW = Math.max(1, playerWidth - hitboxLeniency * 2);
   const hitH = Math.max(1, playerHeight - hitboxLeniency * 2);
 
+  const hitRight = hitX + hitW;
+  const hitBottom = hitY + hitH;
+
   // Fast for-loop iteration to maintain 60FPS
   for (let i = 0; i < hazards.length; i++) {
     const hazard = hazards[i];
+    const hazardRight = hazard.x + hazard.width;
+    const hazardBottom = hazard.y + hazard.height;
+
+    const overlapX = Math.min(hitRight, hazardRight) - Math.max(hitX, hazard.x);
+    const overlapY =
+      Math.min(hitBottom, hazardBottom) - Math.max(hitY, hazard.y);
+
+    if (overlapX <= 0 || overlapY <= 0) {
+      continue;
+    }
+
+    // Requires meaningful penetration into the spike zone to avoid unfair deaths.
+    const minRequiredHorizontalOverlap = Math.min(hitW, hazard.width) * 0.28;
+    const lowerBodyContact = hitBottom >= hazard.y + hazard.height * 0.55;
+
+    if (overlapX < minRequiredHorizontalOverlap || !lowerBodyContact) {
+      continue;
+    }
 
     if (
       checkTriggerOverlap(

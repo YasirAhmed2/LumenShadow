@@ -74,6 +74,9 @@ const GAME_OVER_NAV_DELAY_MS = 2200;
 const AUDIO_SETTINGS_STORAGE_KEY = "lumenshadow.audio.settings.v1";
 const GOAL_WIDTH = 64;
 const GOAL_HEIGHT = 96;
+const HAZARD_SYNC_INTERVAL_MS = 28;
+const HAZARD_MOVE_AMPLITUDE = 54;
+const HAZARD_MOVE_SPEED = 1.15;
 
 const BACKGROUND_MUSIC_SOURCE = require("../../assets/backgroundMusic.mp3");
 const JUMP_SOUND_SOURCE = require("../../assets/JumpSound.mp3");
@@ -109,6 +112,20 @@ function createDynamicGoalPortal(levelWidth: number, height: number) {
     width: GOAL_WIDTH,
     height: GOAL_HEIGHT,
   };
+}
+
+function mapMovingHazards(baseHazards: HazardData[], elapsedMs: number): HazardData[] {
+  const t = elapsedMs / 1000;
+
+  return baseHazards.map((hazard, index) => {
+    const phase = index * Math.PI * 0.85;
+    const offsetX = Math.sin(t * HAZARD_MOVE_SPEED + phase) * HAZARD_MOVE_AMPLITUDE;
+
+    return {
+      ...hazard,
+      x: hazard.x + offsetX,
+    };
+  });
 }
 
 const isJumpKey = (value: string): boolean => {
@@ -222,6 +239,7 @@ export const GameScreen: React.FC = () => {
     PlatformData[]
   >([]);
   const [particles, setParticles] = useState<FxParticle[]>([]);
+  const [liveHazards, setLiveHazards] = useState<HazardData[]>([]);
   const [isPaused, setIsPaused] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [musicMuted, setMusicMutedUi] = useState(false);
@@ -234,8 +252,10 @@ export const GameScreen: React.FC = () => {
     scoreState,
     tick: tickScore,
     registerJump,
+    registerHazardCross,
     registerDeath,
     markLevelComplete,
+    reset,
     getCurrentScoreState,
   } = useScoreSystem();
 
@@ -243,6 +263,9 @@ export const GameScreen: React.FC = () => {
     typeof setTimeout
   > | null>(null);
   const particleSyncAccumulatorRef = useRef(0);
+  const hazardSyncAccumulatorRef = useRef(0);
+  const hazardMotionElapsedRef = useRef(0);
+  const hazardSideRef = useRef<Map<string, "left" | "right">>(new Map());
   const ambientParticleAccumulatorRef = useRef(0);
   const particlesRef = useRef<FxParticle[]>([]);
   const cameraXRef = useRef(0);
@@ -302,11 +325,18 @@ export const GameScreen: React.FC = () => {
   }, [effectsMuted, musicMuted, persistAudioSettings]);
 
   useEffect(() => {
+    reset();
     playerX.value = initialPlayer.x;
     playerY.value = initialPlayer.y;
     playerState.current = { ...initialPlayer };
     lightPosition.current = { x: width * 0.34 || 220, y: 170 };
-  }, [initialPlayer, playerX, playerY, width]);
+    hazardSideRef.current.clear();
+    hazardMotionElapsedRef.current = 0;
+  }, [initialPlayer, playerX, playerY, reset, width]);
+
+  useEffect(() => {
+    setLiveHazards(hazards);
+  }, [hazards]);
 
   useEffect(() => {
     return () => {
@@ -412,6 +442,7 @@ export const GameScreen: React.FC = () => {
       if (!isReady || gameState !== "playing") return;
 
       tickScore(dt);
+      hazardMotionElapsedRef.current += dt;
 
       const generatedShadows = calculateShadowPolygons(
         lightPosition.current.x,
@@ -469,8 +500,19 @@ export const GameScreen: React.FC = () => {
         ];
       }
 
+      const currentHazards =
+        liveHazards.length > 0
+          ? liveHazards
+          : mapMovingHazards(hazards, hazardMotionElapsedRef.current);
+
       if (
-        checkHazardCollision(next.x, next.y, next.width, next.height, hazards)
+        checkHazardCollision(
+          next.x,
+          next.y,
+          next.width,
+          next.height,
+          currentHazards,
+        )
       ) {
         const deathCount = registerDeath();
 
@@ -536,6 +578,25 @@ export const GameScreen: React.FC = () => {
           setIsPaused(false);
         }, RESPAWN_DELAY_MS);
         return;
+      }
+
+      const playerCenterX = next.x + next.width / 2;
+      for (let i = 0; i < currentHazards.length; i++) {
+        const hazard = currentHazards[i];
+        const hazardCenterX = hazard.x + hazard.width / 2;
+        const currentSide: "left" | "right" =
+          playerCenterX < hazardCenterX ? "left" : "right";
+
+        const previousSide = hazardSideRef.current.get(hazard.id);
+        if (!previousSide) {
+          hazardSideRef.current.set(hazard.id, currentSide);
+          continue;
+        }
+
+        if (previousSide !== currentSide) {
+          registerHazardCross();
+          hazardSideRef.current.set(hazard.id, currentSide);
+        }
       }
 
       if (
@@ -614,6 +675,12 @@ export const GameScreen: React.FC = () => {
         particleSyncAccumulatorRef.current = 0;
         setParticles([...particlesRef.current]);
       }
+
+      hazardSyncAccumulatorRef.current += dt;
+      if (hazardSyncAccumulatorRef.current >= HAZARD_SYNC_INTERVAL_MS) {
+        hazardSyncAccumulatorRef.current = 0;
+        setLiveHazards(mapMovingHazards(hazards, hazardMotionElapsedRef.current));
+      }
     },
     isReady && gameState === "playing" && !isPaused,
   );
@@ -645,7 +712,7 @@ export const GameScreen: React.FC = () => {
             />
           </Svg>
 
-          <Spikes hazards={hazards} />
+          <Spikes hazards={liveHazards} />
           <Particles particles={particles} />
           <Player
             x={playerX}
